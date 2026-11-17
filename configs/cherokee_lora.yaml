@@ -1,0 +1,34 @@
+# One LoRA adapter, trained on both directions (en->chr and chr->en) of ChrEn.
+backbone: google/madlad400-10b-mt
+seed: 42
+dataset:
+  data_dir: data/chren
+  version: parallel          # ChrEn paper version (11,639 train / 1,000 dev / 1,000 test / 256 out-of-domain dev and test)
+  n_train: null              # sentence pairs; null = full. Learning curve: 100, 500, 1000, 5000, null
+  directions: [en-chr, chr-en]
+  val_size: 300              # dev examples per direction used for validation during training
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target: attn               # attn (q,k,v,o) | attn_ffn (adds wi_0, wi_1, wo)
+train:
+  lr: 2.0e-4
+  epochs: 3
+  min_steps: 300             # tiny training sets get more epochs so they still take enough steps
+  batch_size: 16
+  grad_accum: 2
+  max_len: 256
+  eval_steps: 50
+  dev_metric_n: 64           # dev pairs per direction translated at each eval step to log chrF++ (0 = off)
+  output_dir: null           # set automatically to outputs/<run_name> (from --run_name)
+eval:
+  sets: [test, out_test]     # in-domain and out-of-domain
+  batch_size: 8
+  num_beams: 4
+  max_new_tokens: 256
+wandb:
+  project: endangered-mt
+  entity: null               # set to the team name so everyone logs to the same place
+  group: cherokee            # e.g. "learning-curve", "ablation-rank", "ablation-ffn"
+  tags: [cherokee, madlad-10.7b]
