@@ -1,36 +1,118 @@
-# GenAI-Project
-Course Project focusing on Parameter-Efficient Fine-Tuning (PEFT) for translating endangered languages.
+# Cherokee Translation with LoRA
 
-**Goal:** train small per-language adapters (LoRA) on top of a multilingual backbone to translate English <-> an endangered language from few examples.
-Start with Cherokee; extend to Kalamang (MTOB), Māori, Inuktitut, and the Indonesian-region set if time permits.
+This project studies parameter-efficient fine-tuning for endangered-language
+translation. It trains small LoRA adapters on top of the multilingual
+MADLAD-400-10B model and evaluates translation between English and Cherokee
+using limited parallel data.
 
-See `docs/plan.md` for the plan, midway-report checklist, and division of work.
+The project measures:
 
-## Layout
-- `configs/` – experiment configs (one per language/backbone)
-- `src/data.py` – ChrEn loading, nested few-shot subsets, both-direction examples
-- `src/config.py` – config loading with `--set` overrides
-- `scripts/` – learning-curve and ablation sweeps
-- `src/train_lora.py` – LoRA fine-tuning (logs to wandb)
-- `src/evaluate.py` – chrF++ / BLEU on in-domain and out-of-domain test sets, both directions
-- `docs/plan.md` – project plan
+- zero-shot MADLAD performance;
+- performance as the training-set size increases;
+- LoRA rank and target-layer ablations;
+- in-domain and out-of-domain translation quality.
 
-## Quickstart
+The primary metric is chrF++; BLEU and generation-quality diagnostics are also
+reported.
+
+## Setup
+
+Install the dependencies and authenticate with Weights & Biases:
+
 ```bash
-pip install -r requirements.txt && wandb login
-python src/evaluate.py   --config configs/cherokee_lora.yaml --run_name zero-shot --zero_shot
-python src/train_lora.py --config configs/cherokee_lora.yaml --run_name n500-s1 --set dataset.n_train=500 seed=1
-python src/evaluate.py   --config configs/cherokee_lora.yaml --run_name n500-s1 --set dataset.n_train=500 seed=1
-bash scripts/run_data_size_sweep.sh     # full learning curve (100/500/1k/5k/full)
-bash scripts/run_lora_ablations.sh          # LoRA rank and attention vs attention+FFN
+pip install -r requirements.txt
+wandb login
 ```
-`--run_name` is required. Training saves the adapter to `outputs/<run_name>/` and eval loads it from there, so use the same name for both. Eval results go to `results/<run_name>-eval.json`.
-Any config value can be overridden with `--set key=value` (e.g. `lora.r=64`). ChrEn is downloaded automatically to `data/` on first run. Metrics and generated outputs are saved to `results/` and logged to wandb.
 
-## Monitoring runs (Weights & Biases)
-Training and eval both log to one shared wandb project so everyone can watch progress.
-1. One person creates a wandb **team** (free for academic use) and a project named `endangered-mt`, then invites teammates.
-2. Set `wandb.entity` in the config to the team name.
-3. Everyone runs `wandb login` once (API key from wandb.ai/authorize). On a shared machine, use `export WANDB_API_KEY=...` instead of committing a key. Never commit keys.
-4. Train runs log loss and eval loss. Eval runs log `test/chrF++`, `test/BLEU` and a table of 50 example translations.
-5. Use `wandb.group` and `wandb.tags` (e.g. `ablation-rank`, `n100`) to keep the learning-curve and ablation runs organized. To let people without accounts view runs, set the project to public in its settings.
+Run commands from the repository root. The ChrEn dataset and MADLAD checkpoint
+are downloaded automatically on first use. Training and evaluation require a
+CUDA GPU with bf16 support and enough memory for MADLAD-400-10B.
+
+## Run the zero-shot baseline
+
+This evaluates the untrained MADLAD model without loading an adapter:
+
+```bash
+python src/evaluate.py \
+  --config configs/cherokee_lora.yaml \
+  --run_name zero-shot \
+  --zero_shot
+```
+
+Results are written to `results/zero-shot-eval.json`.
+
+## Train and evaluate an adapter
+
+Train on 500 sentence pairs with a fixed seed:
+
+```bash
+python src/train_lora.py \
+  --config configs/cherokee_lora.yaml \
+  --run_name n500-s1 \
+  --set dataset.n_train=500 seed=1
+```
+
+Evaluate the resulting adapter with the same run name:
+
+```bash
+python src/evaluate.py \
+  --config configs/cherokee_lora.yaml \
+  --run_name n500-s1 \
+  --set dataset.n_train=500 seed=1
+```
+
+Training saves the adapter under `outputs/<run_name>/`; evaluation saves
+metrics and sentence-level outputs under `results/<run_name>-eval.json`.
+
+Any YAML setting can be overridden with `--set`, for example:
+
+```bash
+--set lora.r=64 lora.target=attn_ffn
+```
+
+## Run experiment sweeps
+
+Learning-curve sweep:
+
+```bash
+bash scripts/run_data_size_sweep.sh
+```
+
+This trains adapters at 100, 500, 1,000, 5,000, and the full training-set
+sizes, using multiple seeds for the smallest datasets.
+
+LoRA ablations:
+
+```bash
+bash scripts/run_lora_ablations.sh
+```
+
+This compares LoRA ranks 4, 16, and 64, plus attention-only versus
+attention-and-feed-forward target layers.
+
+## Weights & Biases
+
+Training and evaluation runs are logged to the shared `endangered-mt` project.
+To collaborate through a W&B team project:
+
+1. Set `wandb.entity` in `configs/cherokee_lora.yaml`.
+2. Run `wandb login` once, or set `WANDB_API_KEY` in the environment.
+3. Use `wandb.group` and `wandb.tags` to organize learning-curve and ablation runs.
+
+Training logs loss, validation metrics, generated translation metrics, and
+configuration details. Evaluation logs chrF++, BLEU, diagnostics, and example
+translations.
+
+## Repository layout
+
+```text
+configs/                  Experiment configuration
+docs/plan.md              Research plan and experiment design
+scripts/                  Learning-curve and LoRA-ablation sweeps
+src/config.py             YAML loading and command-line overrides
+src/data.py               ChrEn loading and example construction
+src/metrics.py            chrF++, BLEU, and generation diagnostics
+src/train_lora.py         LoRA fine-tuning
+src/evaluate.py           Zero-shot and adapter evaluation
+results/                  Saved evaluation outputs
+```
