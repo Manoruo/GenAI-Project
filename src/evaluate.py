@@ -4,6 +4,7 @@
   python src/evaluate.py --config configs/cherokee_lora.yaml --run_name n500-s1   # loads outputs/n500-s1
 Reports chrF++ (primary) and BLEU (sacreBLEU, default 13a tokenization) per (set, direction).
 """
+
 import json
 import os
 import torch
@@ -16,65 +17,140 @@ from data import load_chren, make_examples
 from metrics import git_info, score
 
 
-def translate(model, tok, inputs, bs, beams, max_new):
-    order = sorted(range(len(inputs)), key=lambda i: len(inputs[i]))   # length-sorted batches are faster
-    hyps = [None] * len(inputs)
-    for s in range(0, len(order), bs):
-        idx = order[s:s + bs]
-        enc = tok([inputs[i] for i in idx], return_tensors="pt", padding=True,
-                  truncation=True, max_length=256).to(model.device)
+def translate(
+    model, tokenizer, inputs, batch_size, num_beams, max_input_len, max_new_tokens
+):
+    # Sort only for batching efficiency, then put hypotheses back in original
+    # order so each output still aligns with its reference sentence.
+    # Group similarly sized inputs together to reduce padding within each batch.
+    sorted_indices = sorted(range(len(inputs)), key=lambda i: len(inputs[i]))
+    hypotheses = [None] * len(inputs)
+    for batch_start in range(0, len(sorted_indices), batch_size):
+        batch_indices = sorted_indices[batch_start : batch_start + batch_size]
+        encoded_inputs = tokenizer(
+            [inputs[i] for i in batch_indices],
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=max_input_len,
+        ).to(model.device)
         with torch.no_grad():
-            out = model.generate(**enc, max_new_tokens=max_new, num_beams=beams)
-        for i, h in zip(idx, tok.batch_decode(out, skip_special_tokens=True)):
-            hyps[i] = h
-    return hyps
+            generated_ids = model.generate(
+                **encoded_inputs,
+                max_new_tokens=max_new_tokens,
+                num_beams=num_beams,
+            )
+        decoded_hypotheses = tokenizer.batch_decode(
+            generated_ids, skip_special_tokens=True
+        )
+        for index, hypothesis in zip(batch_indices, decoded_hypotheses):
+            hypotheses[index] = hypothesis
+    return hypotheses
 
 
 def main():
-    def extra(ap):
-        ap.add_argument("--zero_shot", action="store_true")
-    cfg, args = load_config(extra)
-    d, e, w = cfg["dataset"], cfg["eval"], cfg["wandb"]
+    def add_extra_arguments(parser):
+        parser.add_argument("--zero_shot", action="store_true")
+
+    cfg, args = load_config(add_extra_arguments)
+    dataset_cfg = cfg["dataset"]
+    eval_cfg = cfg["eval"]
+    wandb_cfg = cfg["wandb"]
     mode = "zero_shot" if args.zero_shot else "adapter"
     # Zero-shot uses the plain base model: don't record LoRA/training settings that were never applied.
-    saved_cfg = {k: v for k, v in cfg.items() if not (args.zero_shot and k in ("lora", "train"))}
+    saved_cfg = {
+        k: v for k, v in cfg.items() if not (args.zero_shot and k in ("lora", "train"))
+    }
     run = f"{args.run_name}-eval"
 
-    tok = AutoTokenizer.from_pretrained(cfg["backbone"])
-    model = AutoModelForSeq2SeqLM.from_pretrained(cfg["backbone"], torch_dtype=torch.bfloat16, device_map="auto")
+    # Load the base model; adapter evaluation adds the saved
+    # LoRA weights on top, while zero-shot evaluation leaves it untouched.
+    tokenizer = AutoTokenizer.from_pretrained(cfg["backbone"])
+    model = AutoModelForSeq2SeqLM.from_pretrained(
+        cfg["backbone"], torch_dtype=torch.bfloat16, device_map="auto"
+    )
     if not args.zero_shot:
         model = PeftModel.from_pretrained(model, cfg["train"]["output_dir"])
     model.eval()
 
-    data = load_chren(d["data_dir"], d["version"])
+    # Load test data and generate translations for each split and direction.
+    data = load_chren(dataset_cfg["data_dir"], dataset_cfg["version"])
     results, rows = {}, []
-    for split in e["sets"]:
-        for direction in d["directions"]:
-            ex = make_examples(data[split], [direction])
-            hyps = translate(model, tok, [x["input"] for x in ex], e["batch_size"], e["num_beams"], e["max_new_tokens"])
+    for split in eval_cfg["sets"]:
+        for direction in dataset_cfg["directions"]:
+            examples = make_examples(data[split], [direction])
+            hypotheses = translate(
+                model,
+                tokenizer,
+                [example["input"] for example in examples],
+                eval_cfg["batch_size"],
+                eval_cfg["num_beams"],
+                cfg["train"]["max_len"],
+                eval_cfg["max_new_tokens"],
+            )
             key = f"{split}/{direction}"
-            results[key] = {**score(hyps, [x["target"] for x in ex]), "n": len(ex)}
+            results[key] = {
+                **score(hypotheses, [example["target"] for example in examples]),
+                "n": len(examples),
+            }
             print(key, results[key])
-            rows += [(key, x["source"], x["target"], h) for x, h in zip(ex, hyps)]
+            rows += [
+                (key, example["source"], example["target"], hypothesis)
+                for example, hypothesis in zip(examples, hypotheses)
+            ]
 
+    # Save metrics and sentence-level outputs for later analysis.
     os.makedirs("results", exist_ok=True)
     with open(f"results/{run}.json", "w", encoding="utf8") as f:
-        json.dump({"mode": mode, "config": saved_cfg, "metrics": results,
-                   "outputs": [dict(zip(["set_direction", "source", "reference", "hypothesis"], r)) for r in rows]},
-                  f, ensure_ascii=False, indent=1)
+        json.dump(
+            {
+                "mode": mode,
+                "config": saved_cfg,
+                "metrics": results,
+                "outputs": [
+                    dict(
+                        zip(
+                            ["set_direction", "source", "reference", "hypothesis"],
+                            output_row,
+                        )
+                    )
+                    for output_row in rows
+                ],
+            },
+            f,
+            ensure_ascii=False,
+            indent=1,
+        )
 
-    # Log to the same wandb project so teammates see baselines next to training runs.
-    wandb.init(project=w["project"], entity=w.get("entity"), name=run, job_type="eval",
-               group=w.get("group"), tags=w.get("tags", []) + [mode], config=saved_cfg)
-    n_pairs = 0 if args.zero_shot else min(d["n_train"] or len(data["train"]), len(data["train"]))
-    wandb.config.update({"mode": mode, "n_train_pairs": n_pairs, **git_info()}, allow_val_change=True)
-    wandb.log({f"{k}/{m}": v for k, r in results.items() for m, v in r.items() if m != "n"})
+    # Log aggregate metrics and a small qualitative sample to W&B.
+    wandb.init(
+        project=wandb_cfg["project"],
+        entity=wandb_cfg.get("entity"),
+        name=run,
+        job_type="eval",
+        group=wandb_cfg.get("group"),
+        tags=wandb_cfg.get("tags", []) + [mode],
+        config=saved_cfg,
+    )
+    if args.zero_shot:
+        n_pairs = 0
+    else:
+        n_pairs = min(dataset_cfg["n_train"] or len(data["train"]), len(data["train"]))
+    wandb.config.update(
+        {"mode": mode, "n_train_pairs": n_pairs, **git_info()}, allow_val_change=True
+    )
+    wandb.log(
+        {f"{k}/{m}": v for k, r in results.items() for m, v in r.items() if m != "n"}
+    )
     table = wandb.Table(columns=["set/direction", "source", "reference", "hypothesis"])
     seen = {}
-    for r in rows:                       # first 25 examples of each (set, direction)
-        seen[r[0]] = seen.get(r[0], 0) + 1
-        if seen[r[0]] <= 25:
-            table.add_data(*r)
+    # Keep W&B tables small enough to browse while retaining qualitative samples
+    # from every evaluation split and translation direction.
+    for row in rows:
+        split_direction = row[0]
+        seen[split_direction] = seen.get(split_direction, 0) + 1
+        if seen[split_direction] <= 25:
+            table.add_data(*row)
     wandb.log({"examples": table})
     wandb.finish()
 
