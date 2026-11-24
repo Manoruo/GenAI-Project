@@ -1,0 +1,44 @@
+# English->Cherokee with a LoRA or OFT adapter on MADLAD-400 (midway report, Section 4).
+# Pick the adapter per run: --set adapter.type=lora | adapter.type=oft. Everything else is shared,
+# so the adapter is the only thing that changes between the two runs.
+backbone: google/madlad400-10b-mt
+seed: 42
+dataset:
+  data_dir: data/chren
+  version: parallel          # ChrEn paper version (11,639 train / 1,000 dev / 1,000 test / 256 out-of-domain dev and test)
+  n_train: null              # sentence pairs; null = full split. 10% = 1164, 30% = 3492 (nested for a fixed seed)
+  directions: [en-chr]
+  val_size: 1000             # in-domain dev pairs scored with chrF++ after every epoch to pick the checkpoint
+adapter:
+  type: lora                 # lora | oft
+  target_modules: [q, v]     # query and value projections of every attention block (both methods)
+  lora_r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  oft_block_size: 32         # PEFT defaults: Cayley transform with a 5-term Neumann series (OFTv2)
+  oft_neumann_terms: 5
+train:                       # recipe from Stackhouse & Debenedetto (2026), shared by both methods
+  lr: 1.0e-3
+  weight_decay: 0.01
+  warmup: 0.06               # fraction of all training steps
+  lr_scheduler: linear
+  label_smoothing: 0.1
+  batch_size: 32
+  grad_accum: 2              # effective batch 64
+  max_len: 128
+  max_epochs: 15
+  patience: 5                # stop after this many epochs without a better dev chrF++
+  dev_batch_size: 32
+  dev_max_new_tokens: 128    # greedy decoding of the dev set after every epoch
+  output_dir: null           # set automatically to outputs/<run_name> (from --run_name)
+eval:                        # same settings as the zero-shot baseline run, so the rows are comparable
+  sets: [test, out_test]     # in-domain and out-of-domain
+  batch_size: 8
+  num_beams: 4
+  max_new_tokens: 256
+  max_input_len: 256
+wandb:
+  project: endangered-mt
+  entity: null               # set to the team name so everyone logs to the same place
+  group: cherokee
+  tags: [cherokee, madlad-10.7b]
