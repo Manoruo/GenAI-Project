@@ -1,7 +1,7 @@
 """Evaluate on ChrEn test sets (in-domain and out-of-domain), both directions.
 
-  python src/evaluate.py --config configs/cherokee_lora.yaml --run_name zero-shot --zero_shot
-  python src/evaluate.py --config configs/cherokee_lora.yaml --run_name n500-s1   # loads outputs/n500-s1
+  python src/evaluate.py --config configs/cherokee.yaml --run_name zero-shot --zero_shot
+  python src/evaluate.py --config configs/cherokee.yaml --run_name oft-full   # loads outputs/oft-full (LoRA or OFT)
 Reports chrF++ (primary) and BLEU (sacreBLEU, default 13a tokenization) per (set, direction).
 """
 
@@ -57,24 +57,45 @@ def main():
     eval_cfg = cfg["eval"]
     wandb_cfg = cfg["wandb"]
     mode = "zero_shot" if args.zero_shot else "adapter"
-    # Zero-shot uses the plain base model: don't record LoRA/training settings that were never applied.
+    # Zero-shot uses the plain base model: don't record adapter/training settings that were never applied.
     saved_cfg = {
-        k: v for k, v in cfg.items() if not (args.zero_shot and k in ("lora", "train"))
+        k: v for k, v in cfg.items() if not (args.zero_shot and k in ("adapter", "train"))
     }
     run = f"{args.run_name}-eval"
+    data = load_chren(dataset_cfg["data_dir"], dataset_cfg["version"])
 
-    # Load the base model; adapter evaluation adds the saved
-    # LoRA weights on top, while zero-shot evaluation leaves it untouched.
+    # Start W&B before loading the model, so the run's runtime covers model
+    # loading and translation rather than only the final upload.
+    wandb.init(
+        project=wandb_cfg["project"],
+        entity=wandb_cfg.get("entity"),
+        name=run,
+        job_type="eval",
+        group=wandb_cfg.get("group"),
+        tags=wandb_cfg.get("tags", []) + [mode],
+        config=saved_cfg,
+    )
+    if args.zero_shot:
+        n_pairs = 0
+    elif dataset_cfg["n_train"] is None:
+        n_pairs = len(data["train"])
+    else:
+        n_pairs = min(dataset_cfg["n_train"], len(data["train"]))
+    wandb.config.update(
+        {"mode": mode, "n_train_pairs": n_pairs, **git_info()}, allow_val_change=True
+    )
+
+    # Load the base model; adapter evaluation adds the saved LoRA or OFT
+    # weights on top, while zero-shot evaluation leaves it untouched.
     tokenizer = AutoTokenizer.from_pretrained(cfg["backbone"])
     model = AutoModelForSeq2SeqLM.from_pretrained(
-        cfg["backbone"], torch_dtype=torch.bfloat16, device_map="auto"
+        cfg["backbone"], dtype=torch.bfloat16, device_map="auto"
     )
     if not args.zero_shot:
         model = PeftModel.from_pretrained(model, cfg["train"]["output_dir"])
     model.eval()
 
-    # Load test data and generate translations for each split and direction.
-    data = load_chren(dataset_cfg["data_dir"], dataset_cfg["version"])
+    # Generate translations for each split and direction.
     results, rows = {}, []
     for split in eval_cfg["sets"]:
         for direction in dataset_cfg["directions"]:
@@ -85,7 +106,7 @@ def main():
                 [example["input"] for example in examples],
                 eval_cfg["batch_size"],
                 eval_cfg["num_beams"],
-                cfg["train"]["max_len"],
+                eval_cfg["max_input_len"],  # 256, as in the zero-shot run
                 eval_cfg["max_new_tokens"],
             )
             key = f"{split}/{direction}"
@@ -123,22 +144,6 @@ def main():
         )
 
     # Log aggregate metrics and a small qualitative sample to W&B.
-    wandb.init(
-        project=wandb_cfg["project"],
-        entity=wandb_cfg.get("entity"),
-        name=run,
-        job_type="eval",
-        group=wandb_cfg.get("group"),
-        tags=wandb_cfg.get("tags", []) + [mode],
-        config=saved_cfg,
-    )
-    if args.zero_shot:
-        n_pairs = 0
-    else:
-        n_pairs = min(dataset_cfg["n_train"] or len(data["train"]), len(data["train"]))
-    wandb.config.update(
-        {"mode": mode, "n_train_pairs": n_pairs, **git_info()}, allow_val_change=True
-    )
     wandb.log(
         {f"{k}/{m}": v for k, r in results.items() for m, v in r.items() if m != "n"}
     )

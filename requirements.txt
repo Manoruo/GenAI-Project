@@ -1,8 +1,7 @@
 torch
-transformers>=4.45
+transformers>=5.22  # eval_strategy and fractional warmup_steps as used in src/train_lora.py
 peft
 accelerate
-bitsandbytes
 sacrebleu
 wandb
 pyyaml

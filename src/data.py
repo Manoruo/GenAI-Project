@@ -66,7 +66,8 @@ def few_shot_subset(pairs, n, seed):
     # Select a reproducible nested subset for the learning-curve experiments.
     if n is not None and (not isinstance(n, int) or n < 0):
         raise ValueError("n must be a non-negative integer or None")
-    if not n or n >= len(pairs):
+    # None means the full split; 0 means no pairs (not the full split).
+    if n is None or n >= len(pairs):
         return list(pairs)
     # Sampling a full permutation makes every smaller n a prefix of the larger
     # subset for the same seed, which is required for a nested learning curve.
