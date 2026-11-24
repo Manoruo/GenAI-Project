@@ -23,12 +23,12 @@ train:                       # recipe from Stackhouse & Debenedetto (2026), shar
   warmup: 0.06               # fraction of all training steps
   lr_scheduler: linear
   label_smoothing: 0.1
-  batch_size: 32
-  grad_accum: 2              # effective batch 64
+  batch_size: 4
+  grad_accum: 16             # effective batch 64; lower per-device memory use
   max_len: 128
   max_epochs: 15
   patience: 5                # stop after this many epochs without a better dev chrF++
-  dev_batch_size: 32
+  dev_batch_size: 4          # keep generated dev evaluation within GPU memory
   dev_max_new_tokens: 128    # greedy decoding of the dev set after every epoch
   output_dir: null           # set automatically to outputs/<run_name> (from --run_name)
 eval:                        # same settings as the zero-shot baseline run, so the rows are comparable
