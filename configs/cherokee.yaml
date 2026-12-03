@@ -7,7 +7,7 @@ dataset:
   data_dir: data/chren
   version: parallel          # ChrEn paper version (11,639 train / 1,000 dev / 1,000 test / 256 out-of-domain dev and test)
   n_train: null              # sentence pairs; null = full split. 10% = 1164, 30% = 3492 (nested for a fixed seed)
-  directions: [en-chr]
+  directions: [en-chr, chr-en]
   val_size: 1000             # in-domain dev pairs scored with chrF++ after every epoch to pick the checkpoint
 adapter:
   type: lora                 # lora | oft
