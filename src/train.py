@@ -1,8 +1,9 @@
-"""Fine-tune MADLAD-400 on ChrEn with a LoRA or OFT adapter (midway report, Section 4).
+"""Fine-tune MADLAD-400 on ChrEn with LoRA, OFT, or full-model training.
 
   python src/train.py --config configs/cherokee.yaml --run_name oft-full  --set adapter.type=oft
   python src/train.py --config configs/cherokee.yaml --run_name lora-full --set adapter.type=lora
   python src/train.py --config configs/cherokee.yaml --run_name oft-n1164 --set adapter.type=oft dataset.n_train=1164
+  python src/train.py --config configs/cherokee.yaml --run_name full-3b --set adapter.type=full backbone=google/madlad400-3b-mt
 
 After every epoch the dev set is translated greedily and scored with chrF++. Trainer keeps the
 checkpoint with the best en->chr dev chrF++ and stops after `train.patience` epochs without
@@ -98,6 +99,25 @@ def adapter_config(adapter_cfg):
     )
 
 
+def training_recipe(adapter_cfg, train_cfg):
+    """Return settings that differ between PEFT and full-model training."""
+    if adapter_cfg["type"] == "full":
+        return {
+            "learning_rate": float(train_cfg["full_lr"]),
+            "optim": train_cfg["full_optim"],
+            "gradient_checkpointing": train_cfg["full_gradient_checkpointing"],
+            "save_only_model": train_cfg["full_save_only_model"],
+            "save_total_limit": train_cfg["full_save_total_limit"],
+        }
+    return {
+        "learning_rate": float(train_cfg["lr"]),
+        "optim": "adamw_torch",
+        "gradient_checkpointing": False,
+        "save_only_model": False,
+        "save_total_limit": 2,
+    }
+
+
 class DevChrF(TrainerCallback):
     """After each evaluation, translate the dev set greedily and score it.
 
@@ -186,15 +206,23 @@ def main():
     # reproducible. Trainer also seeds, but only after the adapter already exists.
     set_seed(cfg["seed"])
 
-    # Load the backbone and attach the trainable adapter. The base model stays
-    # frozen; only the adapter parameters train.
+    # Load the backbone. PEFT runs freeze it and attach an adapter; full training
+    # leaves all backbone parameters trainable.
     tokenizer = AutoTokenizer.from_pretrained(cfg["backbone"])
     model = AutoModelForSeq2SeqLM.from_pretrained(
         cfg["backbone"], dtype=torch.bfloat16, device_map="auto"
     )
-    model = get_peft_model(model, adapter_config(adapter_cfg))
-    model.print_trainable_parameters()
+    if adapter_cfg["type"] != "full":
+        model = get_peft_model(model, adapter_config(adapter_cfg))
+        model.print_trainable_parameters()
     n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    n_total = sum(p.numel() for p in model.parameters())
+    if adapter_cfg["type"] == "full":
+        print(
+            f"trainable params: {n_trainable:,} || all params: {n_total:,} || "
+            f"trainable%: {100 * n_trainable / n_total:.4f}"
+        )
+    recipe = training_recipe(adapter_cfg, train_cfg)
 
     train_dataset, truncation_fraction = tokenize(
         tokenizer, train_examples, train_cfg["max_len"]
@@ -215,7 +243,7 @@ def main():
 
     args = Seq2SeqTrainingArguments(
         output_dir=train_cfg["output_dir"],
-        learning_rate=float(train_cfg["lr"]),
+        learning_rate=recipe["learning_rate"],
         weight_decay=float(train_cfg["weight_decay"]),
         label_smoothing_factor=float(train_cfg["label_smoothing"]),
         warmup_steps=float(train_cfg["warmup"]),  # below 1 = fraction of all steps (transformers 5)
@@ -228,10 +256,13 @@ def main():
         logging_steps=10,
         eval_strategy="epoch",
         save_strategy="epoch",
-        save_total_limit=2,
+        save_total_limit=recipe["save_total_limit"],
+        save_only_model=recipe["save_only_model"],
         load_best_model_at_end=True,
         metric_for_best_model=SELECTION_METRIC,
         greater_is_better=True,
+        optim=recipe["optim"],
+        gradient_checkpointing=recipe["gradient_checkpointing"],
         # Batch sentences of similar length together to waste less work on padding.
         train_sampling_strategy="group_by_length",
         report_to="wandb",
@@ -255,6 +286,9 @@ def main():
             "n_train_pairs": len(train_pairs),
             "n_train_examples": len(train_examples),
             "trainable_params": n_trainable,
+            "total_params": n_total,
+            "learning_rate": recipe["learning_rate"],
+            "optimizer": recipe["optim"],
             "train_truncated_frac": truncation_fraction,
             "steps_per_epoch": steps_per_epoch,
             **git_info(),
@@ -287,12 +321,15 @@ def main():
     trainer.train()  # restores the best checkpoint at the end (load_best_model_at_end)
     wall_clock_s = time.time() - start
 
-    # Save the selected best adapter weights without the full Trainer state.
+    # Save the selected best adapter or full model without the Trainer state.
     model.save_pretrained(train_cfg["output_dir"])
     best_step = trainer.state.best_global_step
     summary = {
         "adapter_type": adapter_cfg["type"],
         "trainable_params": n_trainable,
+        "total_params": n_total,
+        "learning_rate": recipe["learning_rate"],
+        "optimizer": recipe["optim"],
         "n_train_pairs": len(train_pairs),
         "best_dev_chrF++": trainer.state.best_metric,
         "best_step": best_step,

@@ -44,18 +44,32 @@ Results are written to `results/zero-shot-eval.json`. The evaluation settings in
 `configs/cherokee.yaml` (beam 4, up to 256 new tokens, batch 8, inputs up to 256
 tokens) match this run, so adapter scores are directly comparable to it.
 
-## Train and evaluate an adapter
+## Train and evaluate
 
-Choose the adapter with `adapter.type`:
+Choose LoRA, OFT, or full-model fine-tuning with `adapter.type`:
 
 ```bash
 python src/train.py    --config configs/cherokee.yaml --run_name oft-full --set adapter.type=oft
 python src/evaluate.py --config configs/cherokee.yaml --run_name oft-full --set adapter.type=oft
 ```
 
+Full fine-tuning is supported as a separate path. Start with the 3B backbone;
+the 10.7B model may still exceed a 96 GB GPU even with the memory-saving defaults:
+
+```bash
+python src/train.py --config configs/cherokee.yaml --run_name full-3b \
+  --set adapter.type=full backbone=google/madlad400-3b-mt
+python src/evaluate.py --config configs/cherokee.yaml --run_name full-3b \
+  --set adapter.type=full backbone=google/madlad400-3b-mt
+```
+
+Full training automatically uses `train.full_lr`, Adafactor, gradient
+checkpointing, and model-only checkpoints. Model-only checkpoints reduce disk
+and optimizer-state usage but cannot be used to resume an interrupted run.
+
 Training translates the in-domain dev set greedily after every epoch, keeps the
 checkpoint with the best dev chrF++, and stops after 5 epochs without
-improvement or at 15 epochs. It saves the adapter and `train_summary.json`
+improvement or at 15 epochs. It saves the adapter/full model and `train_summary.json`
 (trainable parameters, epochs to the best checkpoint, wall-clock hours, peak GPU
 memory) under `outputs/<run_name>/`. Evaluation saves metrics and sentence-level
 outputs under `results/<run_name>-eval.json`.

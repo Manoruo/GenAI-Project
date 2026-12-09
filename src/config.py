@@ -4,7 +4,7 @@ import argparse
 import os
 import yaml
 
-ADAPTERS = ("lora", "oft")
+TRAINING_METHODS = ("lora", "oft", "full")
 # T5-style module names in MADLAD: attention q, k, v, o; gated feed-forward wi_0, wi_1, wo.
 T5_MODULES = {"q", "k", "v", "o", "wi_0", "wi_1", "wo"}
 
@@ -57,11 +57,15 @@ def load_config(extra_args=None):
     cfg["train"]["output_dir"] = f"outputs/{args.run_name}"
 
     adapter = cfg["adapter"]
-    if adapter["type"] not in ADAPTERS:
-        raise ValueError(f"adapter.type must be one of {ADAPTERS}")
+    if adapter["type"] not in TRAINING_METHODS:
+        raise ValueError(f"adapter.type must be one of {TRAINING_METHODS}")
     modules = adapter.get("target_modules") or []
-    if not modules or set(modules) - T5_MODULES:
-        raise ValueError(f"adapter.target_modules must be a non-empty subset of {sorted(T5_MODULES)}")
+    # Full fine-tuning updates the backbone directly and therefore has no target modules.
+    if adapter["type"] != "full" and (not modules or set(modules) - T5_MODULES):
+        raise ValueError(
+            "adapter.target_modules must be a non-empty subset of "
+            f"{sorted(T5_MODULES)}"
+        )
     n_train = cfg["dataset"].get("n_train")
     if n_train is not None and (not isinstance(n_train, int) or n_train < 0):
         raise ValueError("dataset.n_train must be a non-negative integer or null")

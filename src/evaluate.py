@@ -56,7 +56,11 @@ def main():
     dataset_cfg = cfg["dataset"]
     eval_cfg = cfg["eval"]
     wandb_cfg = cfg["wandb"]
-    mode = "zero_shot" if args.zero_shot else "adapter"
+    mode = (
+        "zero_shot"
+        if args.zero_shot
+        else ("full" if cfg["adapter"]["type"] == "full" else "adapter")
+    )
     # Zero-shot uses the plain base model: don't record adapter/training settings that were never applied.
     saved_cfg = {
         k: v for k, v in cfg.items() if not (args.zero_shot and k in ("adapter", "train"))
@@ -85,13 +89,18 @@ def main():
         {"mode": mode, "n_train_pairs": n_pairs, **git_info()}, allow_val_change=True
     )
 
-    # Load the base model; adapter evaluation adds the saved LoRA or OFT
-    # weights on top, while zero-shot evaluation leaves it untouched.
+    # A fully fine-tuned run is a complete checkpoint. Adapter evaluation loads
+    # the frozen backbone first and adds LoRA/OFT weights on top.
     tokenizer = AutoTokenizer.from_pretrained(cfg["backbone"])
-    model = AutoModelForSeq2SeqLM.from_pretrained(
-        cfg["backbone"], dtype=torch.bfloat16, device_map="auto"
+    model_path = (
+        cfg["train"]["output_dir"]
+        if not args.zero_shot and cfg["adapter"]["type"] == "full"
+        else cfg["backbone"]
     )
-    if not args.zero_shot:
+    model = AutoModelForSeq2SeqLM.from_pretrained(
+        model_path, dtype=torch.bfloat16, device_map="auto"
+    )
+    if not args.zero_shot and cfg["adapter"]["type"] != "full":
         model = PeftModel.from_pretrained(model, cfg["train"]["output_dir"])
     model.eval()
 

@@ -1,6 +1,5 @@
-# English->Cherokee with a LoRA or OFT adapter on MADLAD-400 (midway report, Section 4).
-# Pick the adapter per run: --set adapter.type=lora | adapter.type=oft. Everything else is shared,
-# so the adapter is the only thing that changes between the two runs.
+# Cherokee-English training with MADLAD-400.
+# Pick the training method per run: --set adapter.type=lora | adapter.type=oft | adapter.type=full.
 backbone: google/madlad400-10b-mt
 seed: 42
 dataset:
@@ -10,7 +9,7 @@ dataset:
   directions: [en-chr, chr-en]
   val_size: 1000             # in-domain dev pairs scored with chrF++ after every epoch to pick the checkpoint
 adapter:
-  type: lora                 # lora | oft
+  type: lora                 # lora | oft | full
   target_modules: [q, v]     # query and value projections of every attention block (both methods)
   lora_r: 8
   lora_alpha: 16
@@ -19,6 +18,11 @@ adapter:
   oft_neumann_terms: 5
 train:                       # recipe from Stackhouse & Debenedetto (2026), shared by both methods
   lr: 1.0e-3
+  full_lr: 5.0e-5            # safer default when every backbone parameter is trainable
+  full_optim: adafactor      # much less optimizer-state memory than AdamW for a 3B/10.7B model
+  full_gradient_checkpointing: true
+  full_save_only_model: true # omit optimizer state from very large checkpoints; cannot resume them
+  full_save_total_limit: 1
   weight_decay: 0.01
   warmup: 0.06               # fraction of all training steps
   lr_scheduler: linear
