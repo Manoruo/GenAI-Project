@@ -1,123 +1,201 @@
-# Cherokee Translation with OFT and LoRA
+<div align="center">
 
-This project compares two parameter-efficient fine-tuning methods, orthogonal
-fine-tuning (OFT) and LoRA, for English-to-Cherokee translation with
-MADLAD-400-10.7B. Both adapters train on the same ChrEn sentence pairs with the
-same recipe and the same modules (attention query and value projections), so
-the method is the only thing that changes. The plan follows Section 4 of the
-midway report.
+# Lost in Translation
 
-The project measures:
+### Adapting Multilingual Models for Endangered Languages with Limited Data
 
-- zero-shot MADLAD performance;
-- OFT and LoRA on the full ChrEn training split (and on 10% and 30% if time allows);
-- in-domain and out-of-domain translation quality;
-- trainable parameters, training time, and peak GPU memory for each method;
-- a replication of a published MADLAD-400 FLORES-200 result.
+**English ↔ Cherokee · LoRA vs. OFT · MADLAD-400-10.7B**
 
-The primary metric is chrF++; BLEU and generation-quality diagnostics are also
-reported.
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)
+![Transformers](https://img.shields.io/badge/Transformers-FFD21E?logo=huggingface&logoColor=black)
+![PEFT](https://img.shields.io/badge/PEFT-Adapters-7C3AED)
+
+[Final Report](docs/Gen_AI___Final_Executive_Summary-1.pdf) ·
+[Results](#reported-results) ·
+[Setup](#setup) ·
+[Reproduce the Experiments](#commands-to-reproduce-the-experiments)
+
+Mike Anoruo · Rushabh Kankariya · Jaivardhan Singh<br>
+Carnegie Mellon University · 10-623 Generative AI Course Project
+
+</div>
+
+---
+
+This project compares Low-Rank Adaptation (LoRA) and Orthogonal Fine-Tuning
+(OFT) for English ↔ Cherokee translation using **MADLAD-400-10.7B**. We train
+both adapters on matched subsets of the ChrEn dataset and compare translation
+quality, training time, and peak allocated GPU memory. Frozen MADLAD and
+full-model fine-tuning provide reference results.
+
+See the [final report](docs/Gen_AI___Final_Executive_Summary-1.pdf) for methods,
+complete results, error analysis, and the project timeline.
+
+## Experimental setup
+
+- **Backbone:** `google/madlad400-10b-mt`, a pretrained encoder–decoder.
+- **Data:** the original `parallel` version of ChrEn, with 11,639 training
+  pairs. The nested subsets contain 1,164 (10%), 3,492 (30%), and 11,639
+  (100%) pairs, selected with seed 42.
+- **Directions:** each pair yields an English-to-Cherokee and a
+  Cherokee-to-English example, using `<2chr>` and `<2en>` target tags.
+- **LoRA:** rank 8, alpha 16, dropout 0.05; 9.44M trainable parameters.
+- **OFT:** block size 32 and five Cayley–Neumann terms; 6.09M trainable
+  parameters. Both adapters target attention query and value projections.
+- **Full fine-tuning:** all 10.71B parameters, using the full training split.
+- **Evaluation:** 1,000 in-domain and 256 out-of-domain test pairs, scored
+  separately in each direction. Metrics include corpus-level chrF++, BLEU,
+  and repetition rate. A repetitive output contains a word trigram at least
+  three times.
+
+Adapters use AdamW with learning rate `1e-3`. Full fine-tuning uses Adafactor
+with learning rate `5e-5` and gradient checkpointing. Shared settings include
+bfloat16 precision, weight decay 0.01, 6% warmup, a linear scheduler, label
+smoothing 0.1, and source/target training limits of 128 tokens. A per-device
+batch of 4 with 16 accumulation steps gives 64 directional examples per
+optimizer step on one GPU.
+
+After each epoch, greedy decoding of the in-domain development set determines
+the best checkpoint by **English-to-Cherokee chrF++**. Training has a
+15-epoch limit and early-stopping patience of five epochs; all reported runs
+reached 15 epochs. Test decoding uses four beams, a maximum input length of
+256 tokens, and up to 256 generated tokens.
+
+## Reported results
+
+Full-data chrF++ results from the final report (the frozen baseline has no
+fine-tuning):
+
+| Method           | En → Chr ID | En → Chr OOD | Chr → En ID | Chr → En OOD | Training hours | Peak GPU GB |
+|------------------|------------:|-------------:|------------:|-------------:|---------------:|------------:|
+| Frozen MADLAD    |        1.71 |         3.57 |       19.37 |        19.86 |              — |           — |
+| LoRA             |       23.94 |         9.35 |       45.77 |        28.01 |           6.43 |       38.21 |
+| OFT              |       17.76 |         8.04 |       43.68 |        26.68 |           9.97 |       38.12 |
+| Full fine-tuning |       35.64 |        12.24 |       51.71 |        29.53 |           8.95 |       51.48 |
+
+
+Experiments ran on one NVIDIA RTX PRO 6000 Blackwell Max-Q GPU with 96 GB of
+memory. Training time includes development evaluation and checkpointing.
+The reported experiments used approximately **49.63 hours of logged runtime**;
+all 31 logged runs, including preliminary experiments and failed attempts,
+totaled **81.51 hours**.
 
 ## Setup
 
-Install the dependencies and authenticate with Weights & Biases:
+Run commands from the repository root in a Python environment with a
+CUDA-enabled PyTorch installation and a GPU supporting bfloat16. The reported
+hardware and memory measurements above describe the tested setup.
 
 ```bash
 pip install -r requirements.txt
 wandb login
 ```
 
-Run commands from the repository root. The ChrEn and FLORES-200 data and the
-MADLAD checkpoint are downloaded automatically on first use. Training and
-evaluation require a CUDA GPU with bf16 support and enough memory for
-MADLAD-400-10.7B (about 21 GB of bf16 weights plus activations).
+ChrEn data and the pretrained checkpoint download automatically on first use.
+The defaults are in [`configs/cherokee.yaml`](configs/cherokee.yaml).
+Training and evaluation log to the W&B project `endangered-mt`. Set
+`wandb.entity` in the YAML to choose an account or team; `wandb.group` and
+`wandb.tags` control run organization. For local logging without signing in,
+set `WANDB_MODE=offline` before running the commands.
 
-## Zero-shot baseline
+## Commands to reproduce the experiments
 
-This evaluates the untrained MADLAD model without loading an adapter:
+These commands rerun the experimental configurations with the current code.
+Dependencies are not fully pinned, so exact numerical reproduction of the
+historical runs is not guaranteed. Run names include `repro-` to distinguish
+new outputs from the checked-in results; choose a fresh name for later reruns.
 
-```bash
-python src/evaluate.py --config configs/cherokee.yaml --run_name zero-shot --zero_shot
-```
-
-Results are written to `results/zero-shot-eval.json`. The evaluation settings in
-`configs/cherokee.yaml` (beam 4, up to 256 new tokens, batch 8, inputs up to 256
-tokens) match this run, so adapter scores are directly comparable to it.
-
-## Train and evaluate
-
-Choose LoRA, OFT, or full-model fine-tuning with `adapter.type`:
+### Frozen MADLAD baseline
 
 ```bash
-python src/train.py    --config configs/cherokee.yaml --run_name oft-full --set adapter.type=oft
-python src/evaluate.py --config configs/cherokee.yaml --run_name oft-full --set adapter.type=oft
+python src/evaluate.py --config configs/cherokee.yaml \
+  --run_name repro-zero-shot-bidir --zero_shot
 ```
 
-Full fine-tuning is supported as a separate path. Start with the 3B backbone;
-the 10.7B model may still exceed a 96 GB GPU even with the memory-saving defaults:
+This evaluates the pretrained model without task-specific fine-tuning in
+both directions on both test splits.
+
+### LoRA and OFT at 10%, 30%, and 100%
+
+Run the following block in Bash. Each training run is followed by evaluation
+of its selected checkpoint. `dataset.n_train=null` selects the full split.
 
 ```bash
-python src/train.py --config configs/cherokee.yaml --run_name full-3b \
-  --set adapter.type=full backbone=google/madlad400-3b-mt
-python src/evaluate.py --config configs/cherokee.yaml --run_name full-3b \
-  --set adapter.type=full backbone=google/madlad400-3b-mt
+set -e
+for method in lora oft; do
+  for size in 1164 3492 full; do
+    if [ "$size" = full ]; then
+      n_train=null
+    else
+      n_train="$size"
+    fi
+    run_name="repro-${method}-${size}-bidir"
+    python src/train.py --config configs/cherokee.yaml \
+      --run_name "$run_name" \
+      --set "adapter.type=$method" "dataset.n_train=$n_train"
+    python src/evaluate.py --config configs/cherokee.yaml \
+      --run_name "$run_name" \
+      --set "adapter.type=$method" "dataset.n_train=$n_train"
+  done
+done
 ```
 
-Full training automatically uses `train.full_lr`, Adafactor, gradient
-checkpointing, and model-only checkpoints. Model-only checkpoints reduce disk
-and optimizer-state usage but cannot be used to resume an interrupted run.
-
-Training translates the in-domain dev set greedily after every epoch, keeps the
-checkpoint with the best dev chrF++, and stops after 5 epochs without
-improvement or at 15 epochs. It saves the adapter/full model and `train_summary.json`
-(trainable parameters, epochs to the best checkpoint, wall-clock hours, peak GPU
-memory) under `outputs/<run_name>/`. Evaluation saves metrics and sentence-level
-outputs under `results/<run_name>-eval.json`.
-
-Any YAML setting can be overridden with `--set`, for example:
+To run just one configuration, for example 30% OFT:
 
 ```bash
---set adapter.type=lora dataset.n_train=1164
+python src/train.py --config configs/cherokee.yaml \
+  --run_name repro-oft-3492-bidir \
+  --set adapter.type=oft dataset.n_train=3492
+python src/evaluate.py --config configs/cherokee.yaml \
+  --run_name repro-oft-3492-bidir \
+  --set adapter.type=oft dataset.n_train=3492
 ```
 
-## Run the experiments
+### Full fine-tuning at 100%
 
 ```bash
-bash scripts/run_main.sh      # OFT pilot on 10%, OFT and LoRA on the full data, FLORES replication
-bash scripts/run_stretch.sh   # if time allows: 10% and 30% data sizes, and the 3B backbone
+python src/train.py --config configs/cherokee.yaml \
+  --run_name repro-full-ft-bidir \
+  --set adapter.type=full dataset.n_train=null
+python src/evaluate.py --config configs/cherokee.yaml \
+  --run_name repro-full-ft-bidir \
+  --set adapter.type=full dataset.n_train=null
 ```
 
-## FLORES-200 replication
+The full-fine-tuning defaults save model-only checkpoints, omitting optimizer
+state. The current training entry point does not implement checkpoint resume.
 
-```bash
-python src/replicate_flores.py --config configs/cherokee.yaml --run_name flores-replication
-```
+### Outputs
 
-This translates FLORES-200 devtest English to Scottish Gaelic with the frozen
-backbone and compares BLEU and chrF with Table 17 of the MADLAD-400 paper. Add
-`--pairs eng_Latn-gla_Latn gla_Latn-eng_Latn eng_Latn-mri_Latn mri_Latn-eng_Latn`
-to run all four published pairs.
+- `outputs/<run_name>/`: selected adapter or full-model checkpoint, training
+  checkpoints, and `train_summary.json`.
+- `train_summary.json`: trainable parameters, selected checkpoint information,
+  elapsed training hours, and peak allocated GPU memory.
+- `results/<run_name>-eval.json`: resolved evaluation configuration, metrics,
+  and sentence-level sources, references, and translations.
 
-## Weights & Biases
+Evaluation must use the same run name and method settings as training so it
+loads the correct checkpoint. Additional settings can be overridden with
+`--set`, for example `seed=43` or `train.batch_size=2`.
 
-Training and evaluation runs are logged to the shared `endangered-mt` project.
-To collaborate through a W&B team project:
-
-1. Set `wandb.entity` in `configs/cherokee.yaml`.
-2. Run `wandb login` once, or set `WANDB_API_KEY` in the environment.
-3. Use `wandb.group` and `wandb.tags` to organize runs.
+The `results/` directory contains both earlier unidirectional outputs and
+bidirectional outputs (`*-bidir-eval.json`). **The checked-in
+`results/full-ft-bidir-eval.json` does not match the report's full-data full-FT
+row** (its ID En → Chr chrF++ is 22.93, versus 35.64 in the report). Use the
+final report for the reported table and distinguish newly generated results
+by run name.
 
 ## Repository layout
 
 ```text
-configs/cherokee.yaml     Experiment configuration (adapter, recipe, evaluation)
-docs/plan.md              Earlier research plan (superseded by the midway report)
-scripts/                  Main and stretch experiment runs
-src/config.py             YAML loading and command-line overrides
-src/data.py               ChrEn loading and example construction
-src/metrics.py            chrF++, BLEU, and generation diagnostics
-src/train.py              LoRA or OFT fine-tuning
-src/evaluate.py           Zero-shot and adapter evaluation
-src/replicate_flores.py   FLORES-200 replication of a published MADLAD result
-results/                  Saved evaluation outputs
+configs/cherokee.yaml     Default training and evaluation settings
+docs/                    Final report
+src/config.py            YAML loading and command-line overrides
+src/data.py              ChrEn loading, nested subsets, bidirectional examples
+src/train.py             LoRA, OFT, and full-model training
+src/evaluate.py          Frozen, adapter, and full-model evaluation
+src/metrics.py           chrF++, BLEU, repetition, and other diagnostics
+src/replicate_flores.py   Preliminary FLORES-200 replication script (not used for final report)
+results/                 Saved evaluation outputs
 ```
