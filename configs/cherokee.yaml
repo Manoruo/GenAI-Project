@@ -16,7 +16,7 @@ adapter:
   lora_dropout: 0.05
   oft_block_size: 32         # PEFT defaults: Cayley transform with a 5-term Neumann series (OFTv2)
   oft_neumann_terms: 5
-train:                       # recipe from Stackhouse & Debenedetto (2026), shared by both methods
+train:                       # adapter recipe from Stackhouse & Debenedetto (2026); full_* keys override it for full fine-tuning
   lr: 1.0e-3
   full_lr: 5.0e-5            # safer default when every backbone parameter is trainable
   full_optim: adafactor      # much less optimizer-state memory than AdamW for a 3B/10.7B model
