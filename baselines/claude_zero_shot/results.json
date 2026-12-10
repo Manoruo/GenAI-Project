@@ -1,0 +1,88 @@
+{
+ "signatures": {
+  "bleu": "nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0",
+  "chrf++": "nrefs:1|case:mixed|eff:yes|nc:6|nw:2|space:no|version:2.6.0"
+ },
+ "results": [
+  {
+   "direction": "chr2en",
+   "split": "test",
+   "n": 1000,
+   "bleu": 50.29,
+   "chrf++": 62.88,
+   "bleu_detail": "BLEU = 50.29 70.9/53.8/45.2/39.0 (BP = 0.988 ratio = 0.988 hyp_len = 21609 ref_len = 21875)"
+  },
+  {
+   "direction": "chr2en",
+   "split": "out_test",
+   "n": 256,
+   "bleu": 19.16,
+   "chrf++": 39.4,
+   "bleu_detail": "BLEU = 19.16 45.7/22.1/14.0/9.5 (BP = 1.000 ratio = 1.000 hyp_len = 5761 ref_len = 5763)"
+  },
+  {
+   "direction": "chr2en",
+   "split": "dev",
+   "n": 1000,
+   "bleu": 50.3,
+   "chrf++": 62.69,
+   "bleu_detail": "BLEU = 50.30 71.2/54.0/45.6/39.7 (BP = 0.979 ratio = 0.979 hyp_len = 20960 ref_len = 21401)"
+  },
+  {
+   "direction": "chr2en",
+   "split": "out_dev",
+   "n": 256,
+   "bleu": 18.78,
+   "chrf++": 40.11,
+   "bleu_detail": "BLEU = 18.78 44.8/21.8/13.7/9.3 (BP = 1.000 ratio = 1.052 hyp_len = 5854 ref_len = 5566)"
+  },
+  {
+   "direction": "chr2en",
+   "split": "ALL",
+   "n": 2512,
+   "bleu": 44.13,
+   "chrf++": 57.67,
+   "bleu_detail": "BLEU = 44.13 65.5/47.1/38.6/32.8 (BP = 0.992 ratio = 0.992 hyp_len = 54184 ref_len = 54605)"
+  },
+  {
+   "direction": "en2chr",
+   "split": "test",
+   "n": 1000,
+   "bleu": 10.23,
+   "chrf++": 30.94,
+   "bleu_detail": "BLEU = 10.23 42.2/14.6/6.3/2.8 (BP = 1.000 ratio = 1.071 hyp_len = 15316 ref_len = 14302)"
+  },
+  {
+   "direction": "en2chr",
+   "split": "out_test",
+   "n": 256,
+   "bleu": 4.79,
+   "chrf++": 20.94,
+   "bleu_detail": "BLEU = 4.79 28.0/6.9/2.3/1.2 (BP = 1.000 ratio = 1.088 hyp_len = 4691 ref_len = 4313)"
+  },
+  {
+   "direction": "en2chr",
+   "split": "dev",
+   "n": 1000,
+   "bleu": 9.61,
+   "chrf++": 29.76,
+   "bleu_detail": "BLEU = 9.61 41.2/13.9/5.7/2.6 (BP = 1.000 ratio = 1.064 hyp_len = 15189 ref_len = 14274)"
+  },
+  {
+   "direction": "en2chr",
+   "split": "out_dev",
+   "n": 256,
+   "bleu": 6.11,
+   "chrf++": 21.93,
+   "bleu_detail": "BLEU = 6.11 31.2/8.7/3.0/1.7 (BP = 1.000 ratio = 1.019 hyp_len = 4332 ref_len = 4253)"
+  },
+  {
+   "direction": "en2chr",
+   "split": "ALL",
+   "n": 2512,
+   "bleu": 8.9,
+   "chrf++": 28.2,
+   "bleu_detail": "BLEU = 8.90 38.9/12.8/5.2/2.4 (BP = 1.000 ratio = 1.064 hyp_len = 39528 ref_len = 37142)"
+  }
+ ]
+}
