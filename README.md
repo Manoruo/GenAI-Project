@@ -27,7 +27,8 @@ This project compares Low-Rank Adaptation (LoRA) and Orthogonal Fine-Tuning
 (OFT) for English ↔ Cherokee translation using MADLAD-400-10.7B. We train
 both adapters on matched subsets of the ChrEn dataset and compare translation
 quality, training time, and peak allocated GPU memory. Frozen MADLAD,
-full-model fine-tuning, and zero-shot Claude Opus 5.5 provide reference results.
+full-model fine-tuning, and zero-shot Claude Opus 5.5 provide reference results,
+and a FLORES-200 run checks our pipeline against a published MADLAD score.
 
 See the [final report](docs/final_report.pdf) for methods, complete results,
 error analysis, and the project timeline.
@@ -72,7 +73,7 @@ baseline has no fine-tuning):
 | Frozen MADLAD    |        1.71 |         3.57 |       19.37 |        19.86 |              — |           — |
 | LoRA             |       23.94 |         9.35 |       45.77 |        28.01 |           6.43 |       38.21 |
 | OFT              |       17.76 |         8.04 |       43.68 |        26.68 |           9.97 |       38.12 |
-| Full fine-tuning |       22.93 |         9.91 |       40.80 |        26.87 |           8.95 |       51.48 |
+| Full fine-tuning |       35.64 |        12.24 |       51.71 |        29.53 |           8.95 |       51.48 |
 
 Experiments ran on one NVIDIA RTX PRO 6000 Blackwell Max-Q GPU with 96 GB of
 memory. Training time includes development evaluation and checkpointing.
@@ -172,6 +173,18 @@ state. The current training entry point does not implement checkpoint resume.
 translations, and scores for the zero-shot Claude baseline. Its README
 describes how the translations were collected and how to rescore them.
 
+### FLORES-200 replication
+
+```bash
+python src/replicate_flores.py --config configs/cherokee.yaml \
+  --run_name flores-replication
+```
+
+This translates FLORES-200 devtest from English to Scottish Gaelic (1,012
+sentences) with frozen MADLAD. Our run in `results/flores-replication.json`
+scored 20.05 BLEU and 50.38 chrF, against 21.3 and 50.2 in Table 17 of the
+MADLAD-400 paper.
+
 ### Outputs
 
 - `outputs/<run_name>/`: selected adapter or full-model checkpoint, training
@@ -187,7 +200,9 @@ loads the correct checkpoint. Additional settings can be overridden with
 
 The `results/` directory holds the bidirectional runs reported in the paper
 (`*-bidir-eval.json`) and earlier English-to-Cherokee-only runs
-(`*-eval.json` without `bidir`).
+(`*-eval.json` without `bidir`). `full-ft-bidir-eval.json` holds the full
+fine-tuning run's logged metrics and the 100 sample translations logged to
+W&B, not all 2,512 outputs.
 
 ## Repository layout
 
@@ -199,7 +214,7 @@ src/data.py                  ChrEn loading, nested subsets, bidirectional exampl
 src/train.py                 LoRA, OFT, and full-model training
 src/evaluate.py              Frozen, adapter, and full-model evaluation
 src/metrics.py               chrF++, BLEU, repetition, and other diagnostics
-src/replicate_flores.py      Preliminary FLORES-200 replication script (not used for the final report)
+src/replicate_flores.py      FLORES-200 replication of a published MADLAD result
 results/                     Saved evaluation outputs
 baselines/claude_zero_shot/  Zero-shot Claude Opus 5.5 baseline: scripts, translations, scores
 ```
