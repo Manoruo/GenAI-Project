@@ -180,11 +180,8 @@ loads the correct checkpoint. Additional settings can be overridden with
 `--set`, for example `seed=43` or `train.batch_size=2`.
 
 The `results/` directory contains both earlier unidirectional outputs and
-bidirectional outputs (`*-bidir-eval.json`). **The checked-in
-`results/full-ft-bidir-eval.json` does not match the report's full-data full-FT
-row** (its ID En → Chr chrF++ is 22.93, versus 35.64 in the report). Use the
-final report for the reported table and distinguish newly generated results
-by run name.
+bidirectional outputs (`*-bidir-eval.json`). Distinguish newly generated
+results by using a fresh run name.
 
 ## Repository layout
 
